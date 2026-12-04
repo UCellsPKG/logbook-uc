@@ -515,6 +515,15 @@ body.lang-en .lang-en-only {
   display: inline;
 }
 
+/* In 한·EN mode the tab buttons also show their English name, as a smaller
+   second line under the Korean (it used to appear only in English mode). */
+body.lang-bi .tab-button .lang-en-only {
+  display: block;
+  font-size: 12px;
+  font-weight: 500;
+  opacity: 0.8;
+}
+
 /* When .en or .ko is also marked .lang-X-only, the parent rules above
    already handle visibility — keep this block minimal. */
 
