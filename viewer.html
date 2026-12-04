@@ -84,6 +84,30 @@ header .links .qbtns button.active {
 }
 header .links .qbtns button:disabled { opacity: .35; }
 header .links button:disabled { opacity: .6; cursor: default; }
+/* Excel menu: this quarter / whole year / pick dates */
+.menu-wrap { position: relative; }
+.menu {
+  position: absolute; right: 0; top: calc(100% + 6px); z-index: 20; width: 280px;
+  background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 6px;
+  box-shadow: 0 6px 24px rgba(20, 30, 50, .16);
+}
+header .links .menu button {
+  display: block; width: 100%; text-align: left; border: 0; border-radius: 6px;
+  padding: 8px 10px; font-size: 13px; color: var(--text); background: none;
+}
+header .links .menu button:hover { background: var(--hover); }
+.menu small { display: block; color: var(--muted); font-size: 11px; }
+.menu .custom { border-top: 1px solid var(--line); margin-top: 6px; padding: 10px 10px 4px; }
+.menu .ch { font-weight: 600; margin-bottom: 6px; }
+.menu .cr { display: flex; gap: 8px; margin-bottom: 8px; }
+.menu .cr label { display: flex; flex-direction: column; gap: 2px; font-size: 11px; color: var(--muted); flex: 1; min-width: 0; }
+.menu .cr input {
+  font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line);
+  border-radius: 5px; padding: 4px 6px; min-width: 0;
+}
+header .links .menu button.go { background: var(--accent); color: var(--bg); text-align: center; font-weight: 600; }
+header .links .menu button.go:hover { opacity: .9; }
+.menu .xerr { color: var(--bad); font-size: 12px; margin: 0 0 6px; }
 table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
 th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th {
@@ -125,8 +149,10 @@ td.muted { color: var(--muted); }
       <span class="qbtns" id="qbtns"></span>
     </span>
     <button type="button" id="refresh">Refresh</button>
-    <button type="button" id="xlq">Excel</button>
-    <button type="button" id="xly">Excel: all of the year</button>
+    <span class="menu-wrap">
+      <button type="button" id="xl" aria-haspopup="true" aria-expanded="false">Excel ▾</button>
+      <div class="menu" id="xlmenu" hidden></div>
+    </span>
   </span>
 </header>
 <nav class="tabs" id="tabs"></nav>
@@ -331,10 +357,10 @@ td.muted { color: var(--muted); }
     });
   }
 
-  // The Excel buttons name what they will download.
+  // The Excel button (its menu names the list and period on screen).
   function updateExcelButtons() {
-    document.getElementById("xlq").textContent = "Excel: " + qInfo(period.y, period.q).label;
-    document.getElementById("xly").textContent = "Excel: all of " + period.y;
+    var b = document.getElementById("xl");
+    if (!b.disabled) b.textContent = "Excel ▾";
   }
 
   // ----- Loading -----
@@ -393,34 +419,40 @@ td.muted { color: var(--muted); }
 
   // ----- Excel, built in the browser -----
 
-  // One sheet: the list's columns and the blue header the Worker's export
-  // used, newest first.
-  function buildWorkbook(L, rows, sheetName) {
+  // One sheet per { name, rows } in `sheets`, in that order (Excel shows the
+  // sheet tabs along the bottom): the list's columns and the blue header the
+  // Worker's export used, newest first.
+  function buildWorkbook(L, sheets) {
     var wb = new ExcelJS.Workbook();
     wb.creator = "Logbook UC";
     wb.created = new Date();
-    var ws = wb.addWorksheet(sheetName, { views: [{ state: "frozen", ySplit: 1 }] });
-    ws.columns = L.db.map(function (c) { return { header: c[1], key: c[0], width: c[2] }; });
-    rows.slice()
-      .sort(function (a, b) {
-        var x = String(a[L.dateCol] || ""), y = String(b[L.dateCol] || "");
-        return x < y ? 1 : x > y ? -1 : b.id - a.id;
-      })
-      .forEach(function (r) {
-        var o = {};
-        L.db.forEach(function (c) { o[c[0]] = r[c[0]] == null ? "" : r[c[0]]; });
-        ws.addRow(o);
+    sheets.forEach(function (sh) {
+      var ws = wb.addWorksheet(sheetSafe(sh.name), { views: [{ state: "frozen", ySplit: 1 }] });
+      ws.columns = L.db.map(function (c) { return { header: c[1], key: c[0], width: c[2] }; });
+      sh.rows.slice()
+        .sort(function (a, b) {
+          var x = String(a[L.dateCol] || ""), y = String(b[L.dateCol] || "");
+          return x < y ? 1 : x > y ? -1 : b.id - a.id;
+        })
+        .forEach(function (r) {
+          var o = {};
+          L.db.forEach(function (c) { o[c[0]] = r[c[0]] == null ? "" : r[c[0]]; });
+          ws.addRow(o);
+        });
+      var head = ws.getRow(1);
+      head.height = 22;
+      head.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+      head.alignment = { horizontal: "left", vertical: "middle" };
+      head.eachCell(function (cell) {
+        cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF003DA5" } };
+        cell.border = { bottom: { style: "thin", color: { argb: "FF002A73" } } };
       });
-    var head = ws.getRow(1);
-    head.height = 22;
-    head.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
-    head.alignment = { horizontal: "left", vertical: "middle" };
-    head.eachCell(function (cell) {
-      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF003DA5" } };
-      cell.border = { bottom: { style: "thin", color: { argb: "FF002A73" } } };
     });
     return wb.xlsx.writeBuffer();
   }
+
+  // Excel sheet names: at most 31 characters, none of \ / ? * [ ] :
+  function sheetSafe(name) { return String(name).replace(/[\\\/?*\[\]:]/g, "-").slice(0, 31); }
 
   function saveFile(buf, name) {
     var blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
@@ -432,45 +464,118 @@ td.muted { color: var(--muted); }
     setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   }
 
+  function ymd(d) { return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function addDays(s, n) { var d = new Date(s + "T00:00:00"); d.setDate(d.getDate() + n); return ymd(d); }
+  function daysBetween(a, b) { return Math.round((new Date(b + "T00:00:00") - new Date(a + "T00:00:00")) / 86400000); }
+
+  // Any date range, fetched at most 92 days per request (the Worker's limit),
+  // so no single request is heavy.
+  function fetchRange(L, from, to) {
+    var parts = [], a = from;
+    while (a <= to) {
+      var b = addDays(a, 91);
+      if (b > to) b = to;
+      parts.push([a, b]);
+      a = addDays(b, 1);
+    }
+    return Promise.all(parts.map(function (p) {
+      return fetchRows(L, p[0], p[1]).then(function (j) { return j.rows || []; });
+    })).then(function (chunks) { return [].concat.apply([], chunks); });
+  }
+
   // Fetches fresh data (the page may have been open for hours), builds the
   // file, saves it.
-  function runDownload(btn, L, getRows, sheetName, fileName) {
+  function runDownload(L, getSheets, fileName) {
     if (typeof ExcelJS === "undefined") {
       alert("The Excel builder didn't load (cdnjs blocked?). Check the connection and reload the page.");
       return;
     }
-    var both = [document.getElementById("xlq"), document.getElementById("xly")];
-    both.forEach(function (b) { b.disabled = true; });
+    var btn = document.getElementById("xl");
+    btn.disabled = true;
     btn.textContent = "Building…";
-    getRows()
-      .then(function (rows) { return buildWorkbook(L, rows, sheetName); })
+    getSheets()
+      .then(function (sheets) { return buildWorkbook(L, sheets); })
       .then(function (buf) { saveFile(buf, fileName); })
       .catch(function (e) { alert("Excel failed: " + errText(e)); })
       .then(function () {
-        both.forEach(function (b) { b.disabled = false; });
+        btn.disabled = false;
         updateExcelButtons();
       });
   }
 
-  // The list on screen, the quarter on screen.
+  // The list on screen, the quarter on screen: one sheet.
   function downloadQuarter() {
     var L = LISTS[active], qi = qInfo(period.y, period.q);
-    runDownload(document.getElementById("xlq"), L, function () {
-      return fetchRows(L, qi.from, qi.to).then(function (j) { return j.rows || []; });
-    }, L.label + " " + qi.label, L.file + "-" + qi.label.replace(" ", "-") + ".xlsx");
+    runDownload(L, function () {
+      return fetchRows(L, qi.from, qi.to).then(function (j) {
+        return [{ name: L.label + " " + qi.label, rows: j.rows || [] }];
+      });
+    }, L.file + "-" + qi.label.replace(" ", "-") + ".xlsx");
   }
 
-  // The list on screen, the whole year: one request per quarter, so no single
-  // request handles a whole year.
+  // The list on screen, the whole year: the whole year on the first tab, then
+  // a tab per quarter. One request per quarter.
   function downloadYear() {
-    var L = LISTS[active], y = period.y, hi = bounds().hi;
-    runDownload(document.getElementById("xly"), L, function () {
-      var qs = [1, 2, 3, 4].filter(function (q) { return !before(hi, { y: y, q: q }); });
+    var L = LISTS[active], y = period.y;
+    var qs = [1, 2, 3, 4].filter(function (q) { return pickable({ y: y, q: q }); });
+    runDownload(L, function () {
       return Promise.all(qs.map(function (q) {
         var qi = qInfo(y, q);
-        return fetchRows(L, qi.from, qi.to).then(function (j) { return j.rows || []; });
-      })).then(function (parts) { return [].concat.apply([], parts); });
-    }, L.label + " " + y, L.file + "-" + y + ".xlsx");
+        return fetchRows(L, qi.from, qi.to).then(function (j) { return { name: qi.label, rows: j.rows || [] }; });
+      })).then(function (quarterSheets) {
+        var all = [].concat.apply([], quarterSheets.map(function (sh) { return sh.rows; }));
+        return [{ name: L.label + " " + y, rows: all }].concat(quarterSheets);
+      });
+    }, L.file + "-" + y + ".xlsx");
+  }
+
+  // The list on screen, any From / To: one sheet.
+  function downloadRange(from, to) {
+    var L = LISTS[active];
+    runDownload(L, function () {
+      return fetchRange(L, from, to).then(function (rows) { return [{ name: from + " ~ " + to, rows: rows }]; });
+    }, L.file + "-" + from + "_to_" + to + ".xlsx");
+  }
+
+  var MAX_RANGE_DAYS = 3 * 366; // "Pick dates" covers at most about 3 years
+
+  function closeExcelMenu() {
+    document.getElementById("xlmenu").hidden = true;
+    document.getElementById("xl").setAttribute("aria-expanded", "false");
+  }
+
+  // Built fresh on each open, so it names the list and period on screen.
+  function openExcelMenu() {
+    var L = LISTS[active], qi = qInfo(period.y, period.q), y = period.y, m = document.getElementById("xlmenu");
+    var todayStr = ymd(today), defTo = qi.to < todayStr ? qi.to : todayStr;
+    m.innerHTML =
+      '<button type="button" data-x="q">This quarter · ' + esc(L.label) + "<small>" + esc(qi.label) + " · one sheet</small></button>" +
+      '<button type="button" data-x="y">Whole year · ' + esc(L.label) + "<small>" + y + " · all of it on the first tab, then a tab per quarter</small></button>" +
+      '<div class="custom"><div class="ch">Pick dates · ' + esc(L.label) + "</div>" +
+      '<div class="cr"><label>From<input type="date" id="xlFrom" value="' + qi.from + '"></label>' +
+      '<label>To<input type="date" id="xlTo" value="' + defTo + '"></label></div>' +
+      '<p class="xerr" id="xlErr" hidden></p>' +
+      '<button type="button" class="go" id="xlGo">Download range</button></div>';
+    m.querySelector('[data-x="q"]').onclick = function () { closeExcelMenu(); downloadQuarter(); };
+    m.querySelector('[data-x="y"]').onclick = function () { closeExcelMenu(); downloadYear(); };
+    m.querySelector("#xlGo").onclick = function () {
+      var a = m.querySelector("#xlFrom").value, b = m.querySelector("#xlTo").value, err = m.querySelector("#xlErr");
+      var msg = !a || !b ? "Pick both dates." : b < a ? "From must be on or before To." :
+        daysBetween(a, b) > MAX_RANGE_DAYS ? "At most 3 years per file." : "";
+      err.textContent = msg; err.hidden = !msg;
+      if (msg) return;
+      closeExcelMenu();
+      downloadRange(a, b);
+    };
+    // On a phone the menu spans the screen under the button.
+    if (innerWidth <= 700) {
+      var r = document.getElementById("xl").getBoundingClientRect();
+      m.style.position = "fixed"; m.style.left = "8px"; m.style.right = "8px"; m.style.width = "auto"; m.style.top = (r.bottom + 6) + "px";
+    } else {
+      m.style.position = m.style.left = m.style.right = m.style.width = m.style.top = "";
+    }
+    m.hidden = false;
+    document.getElementById("xl").setAttribute("aria-expanded", "true");
   }
 
   // ----- Filtering -----
@@ -649,8 +754,13 @@ td.muted { color: var(--muted); }
   }
 
   document.getElementById("refresh").onclick = load;
-  document.getElementById("xlq").onclick = downloadQuarter;
-  document.getElementById("xly").onclick = downloadYear;
+  document.getElementById("xl").onclick = function (e) {
+    e.stopPropagation();
+    if (document.getElementById("xlmenu").hidden) openExcelMenu(); else closeExcelMenu();
+  };
+  document.getElementById("xlmenu").onclick = function (e) { e.stopPropagation(); };
+  document.addEventListener("click", closeExcelMenu);
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") closeExcelMenu(); });
   renderPeriodPicker();
   updateExcelButtons();
   load();
