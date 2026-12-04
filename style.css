@@ -241,6 +241,7 @@ body {
 
 .entry-form input[type="text"],
 .entry-form input[type="datetime-local"],
+.entry-form input[type="date"],
 .entry-form select,
 .entry-form textarea {
   width: 100%;
@@ -682,4 +683,30 @@ body.lang-en .lang-en-only {
     padding-left: 12px;
     padding-right: 12px;
   }
+}
+
+/* ===== Damaged Parts tab (quantity box, field hints) ===== */
+.entry-form input[type="number"] {
+  width: 100%;
+  max-width: 160px;
+  min-height: 44px;
+  padding: 12px;
+  border: 1px solid var(--input-border);
+  border-radius: 6px;
+  font-size: 16px;
+  font-family: inherit;
+  background: #fff;
+  color: #1a1a1a;
+}
+
+.entry-form input[type="number"]:focus {
+  outline: none;
+  border-color: var(--input-border-focus);
+  box-shadow: 0 0 0 3px rgba(0, 61, 165, 0.18);
+}
+
+.field-hint {
+  margin: 4px 0 0 0;
+  font-size: 13px;
+  color: var(--muted-text);
 }

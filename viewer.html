@@ -68,6 +68,17 @@ nav.tabs .n { font-weight: 400; color: var(--muted); margin-left: 4px; }
 .summary { padding: 7px 16px; color: var(--muted); font-size: 12px; display: flex; gap: 14px; flex-wrap: wrap; }
 .summary b { color: var(--text); }
 .tablewrap { flex: 1; overflow: auto; margin: 0 16px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+/* Damaged Parts: quarter tabs under the table, like Excel sheet tabs */
+body.quarterly .tablewrap { margin-bottom: 0; }
+nav.qtabs { display: flex; flex-wrap: wrap; gap: 2px; padding: 0 16px 14px; }
+nav.qtabs[hidden], header .links [hidden] { display: none; }
+nav.qtabs button {
+  font: inherit; font-size: 12px; padding: 5px 14px; cursor: pointer; color: var(--muted);
+  background: var(--head); border: 1px solid var(--line); border-top: none; border-radius: 0 0 6px 6px;
+}
+nav.qtabs button.active { background: var(--panel); color: var(--accent); font-weight: 600; }
+nav.qtabs button:hover { color: var(--accent); }
+header .links button:disabled { opacity: .6; cursor: default; }
 table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; }
 th, td { padding: 5px 8px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: top; }
 th {
@@ -98,22 +109,31 @@ td.muted { color: var(--muted); }
   <span class="links">
     <button type="button" id="refresh">Refresh</button>
     <a id="xlsx" href="#">Download Excel</a>
+    <button type="button" id="xlq" hidden>Excel</button>
+    <button type="button" id="xly" hidden>Excel: all of the year</button>
   </span>
 </header>
 <nav class="tabs" id="tabs"></nav>
 <div class="controls" id="controls"></div>
 <div class="summary" id="summary"></div>
 <div class="tablewrap" id="wrap"><div class="empty">Loading the latest logbook data&hellip;</div></div>
+<nav class="qtabs" id="qtabs" aria-label="Quarter" hidden></nav>
 
 <script src="config.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
 <script>
 (function () {
   "use strict";
-  // Data comes live from the Worker's /export (the same xlsx the Excel
-  // download gives), parsed in the browser. Nothing is stored in this page.
+  // Parameter Changes and Downtime come live from the Worker's /export (the
+  // same xlsx the Excel download gives), parsed in the browser. Damaged Parts
+  // comes from /rows as plain JSON, one quarter at a time, and its Excel file
+  // is built here in the browser, so the Worker never does that heavy work
+  // (its free plan allows 10 ms of CPU per request). Nothing is stored in
+  // this page.
   var API = (typeof CONFIG !== "undefined" && CONFIG.apiUrl ? CONFIG.apiUrl : "").replace(/\/+$/, "");
   var collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
+  var MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
   // Column layouts. cls: nw = no wrap, txt = long wrapped text, mid = medium wrap, num = number.
   var TABS = {
@@ -144,16 +164,51 @@ td.muted { color: var(--muted); }
         { k: "Symptom", cls: "txt" }, { k: "Cause", cls: "txt" }, { k: "Countermeasure", cls: "txt" },
         { k: "Technician", cls: "mid" }, { k: "ID", cls: "num muted" }
       ]
+    },
+    // 파손 부품 기록: read a quarter at a time from /rows, not from /export.
+    parts: {
+      label: "Damaged Parts", quarterly: true, list: "damaged_parts", timeKey: "Date",
+      filters: ["Affected Equipment", "Section", "A/C", "Unit", "Assy", "Maker", "Donor Equipment"],
+      cols: [
+        { k: "Date", cls: "nw" },
+        { k: "Section", cls: "nw" }, { k: "A/C", cls: "nw" },
+        { k: "Unit", cls: "mid" }, { k: "Assy", cls: "nw" }, { k: "Axis", cls: "nw" },
+        { k: "Part Name / Model No.", label: "Part name / model", cls: "mid" },
+        { k: "Part Number", label: "Part number", cls: "nw" },
+        { k: "Maker", cls: "mid" },
+        { k: "Qty", cls: "num" },
+        { k: "Affected Equipment", label: "Affected", cls: "nw" },
+        { k: "Donor Equipment", label: "Donor", cls: "nw" },
+        { k: "Remarks", cls: "txt" },
+        { k: "ID", cls: "num muted" }
+      ]
     }
   };
+
+  // Damaged Parts: DB column -> header (table + Excel) and Excel column width.
+  var PART_COLS = [
+    ["id", "ID", 6], ["server_timestamp", "Logged At (Server)", 22], ["client_timestamp", "Logged At (Client)", 22],
+    ["process", "Process", 8], ["site", "Site", 14], ["occurred_date", "Date", 12], ["section", "Section", 18],
+    ["anode_cathode", "A/C", 8], ["unit", "Unit", 40], ["assy", "Assy", 22], ["axis", "Axis", 10],
+    ["part_name", "Part Name / Model No.", 32], ["part_number", "Part Number", 22], ["maker", "Maker", 18],
+    ["quantity", "Qty", 6], ["affected_line", "Affected Equipment", 20], ["donor_line", "Donor Equipment", 18],
+    ["remarks", "Remarks", 50]
+  ];
 
   var state = {};
   Object.keys(TABS).forEach(function (id) {
     TABS[id].rows = [];
+    TABS[id].error = null;
     state[id] = { f: {}, q: "", from: "", to: "", sortKey: "ID", sortDir: -1 };
   });
   var active = "dt";
-  var loaded = false;
+
+  var today = new Date();
+  var current = { y: today.getFullYear(), q: Math.floor(today.getMonth() / 3) + 1 };
+  var PQ = {
+    period: { y: current.y, q: current.q }, // the quarter on screen
+    first: { y: current.y, q: current.q }   // quarter of the earliest report (from /rows)
+  };
 
   function esc(v) {
     return String(v).replace(/[&<>"]/g, function (c) {
@@ -167,6 +222,55 @@ td.muted { color: var(--muted); }
   }
   function fmtTime(v) { return v ? String(v).replace("T", " ").slice(0, 16) : ""; }
   function blank(v) { return v == null || v === ""; }
+  function errText(e) { return e && e.message ? e.message : String(e); }
+  // Resolves to null on success, or the error message on failure.
+  function settle(p) { return p.then(function () { return null; }, errText); }
+
+  // ----- Quarters (Damaged Parts) -----
+
+  function qInfo(y, q) {
+    var m0 = (q - 1) * 3;
+    return {
+      from: y + "-" + pad(m0 + 1) + "-01",
+      to: y + "-" + pad(m0 + 3) + "-" + pad(new Date(y, m0 + 3, 0).getDate()),
+      label: MON[m0] + "~" + MON[m0 + 2] + " " + y
+    };
+  }
+  function qOf(dateStr) {
+    var m = /^(\d{4})-(\d{2})/.exec(dateStr || "");
+    return m ? { y: +m[1], q: Math.floor((+m[2] - 1) / 3) + 1 } : null;
+  }
+  function before(a, b) { return a.y < b.y || (a.y === b.y && a.q < b.q); }
+
+  // Every quarter from the earliest report's up to today's, newest first. A
+  // new quarter's tab appears by itself on its first day.
+  function quarters() {
+    var out = [], p = { y: PQ.first.y, q: PQ.first.q };
+    while (!before(current, p)) {
+      out.push(p);
+      p = p.q === 4 ? { y: p.y + 1, q: 1 } : { y: p.y, q: p.q + 1 };
+    }
+    return out.reverse();
+  }
+
+  function renderQuarterTabs() {
+    var nav = document.getElementById("qtabs");
+    nav.innerHTML = "";
+    quarters().forEach(function (p) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.textContent = qInfo(p.y, p.q).label;
+      if (p.y === PQ.period.y && p.q === PQ.period.q) b.className = "active";
+      b.onclick = function () { switchQuarter(p); };
+      nav.appendChild(b);
+    });
+  }
+
+  // The parts Excel buttons name what they will download.
+  function updatePartButtons() {
+    document.getElementById("xlq").textContent = "Excel: " + qInfo(PQ.period.y, PQ.period.q).label;
+    document.getElementById("xly").textContent = "Excel: all of " + PQ.period.y;
+  }
 
   // ----- Loading -----
 
@@ -182,7 +286,7 @@ td.muted { color: var(--muted); }
   }
 
   function setData(sheets) {
-    Object.keys(TABS).forEach(function (id) {
+    ["para", "dt"].forEach(function (id) {
       var t = TABS[id];
       t.rows = (sheets[t.sheet] || []).map(function (r) {
         var s = Object.keys(r).map(function (k) { return String(r[k]); }).join(" \u0001 ");
@@ -193,13 +297,10 @@ td.muted { color: var(--muted); }
     });
   }
 
-  function load() {
-    var btn = document.getElementById("refresh");
-    btn.disabled = true;
-    document.getElementById("asof").textContent = "Loading…";
-    if (!API) return fail("No apiUrl in config.js.");
-    if (typeof XLSX === "undefined") return fail("The spreadsheet reader didn't load (cdnjs blocked?).");
-    fetch(API + "/export", { cache: "no-store" })
+  // Parameter Changes + Downtime: the full xlsx from /export.
+  function loadExport() {
+    if (typeof XLSX === "undefined") return Promise.reject(new Error("The spreadsheet reader didn't load (cdnjs blocked?)."));
+    return fetch(API + "/export", { cache: "no-store" })
       .then(function (res) {
         if (!res.ok) throw new Error("Server answered " + res.status);
         return res.arrayBuffer();
@@ -213,13 +314,65 @@ td.muted { color: var(--muted); }
             .filter(function (r) { return Object.keys(r).length > 0; });
         });
         setData(sheets);
-        document.getElementById("asof").textContent = "Live data, loaded " + stamp(new Date());
-        btn.disabled = false;
-        renderTabs();
-        if (!loaded) { loaded = true; renderControls(); }
-        render();
-      })
-      .catch(function (e) { fail(e && e.message ? e.message : String(e)); });
+      });
+  }
+
+  function fetchPartRows(from, to) {
+    return fetch(API + "/rows?list=damaged_parts&from=" + from + "&to=" + to, { cache: "no-store" })
+      .then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (j) {
+          if (!res.ok || !j || !j.ok) throw new Error((j && j.error) || "Server answered " + res.status);
+          return j;
+        });
+      });
+  }
+
+  function partToView(db) {
+    var out = {};
+    PART_COLS.forEach(function (c) { if (!blank(db[c[0]])) out[c[1]] = db[c[0]]; });
+    out._s = Object.keys(out).map(function (k) { return String(out[k]); }).join(" \u0001 ").toLowerCase();
+    out._t = String(out["Date"] || "");
+    return out;
+  }
+
+  // Damaged Parts: the quarter on screen from /rows.
+  function loadPartsQuarter() {
+    var qi = qInfo(PQ.period.y, PQ.period.q);
+    return fetchPartRows(qi.from, qi.to).then(function (j) {
+      TABS.parts.rows = (j.rows || []).map(partToView);
+      var f = qOf(j.first);
+      PQ.first = f && before(f, current) ? f : { y: current.y, q: current.q };
+    });
+  }
+
+  function setAsOf(ok) {
+    document.getElementById("asof").textContent = ok ? "Live data, loaded " + stamp(new Date()) : "Couldn't load data";
+  }
+
+  // The two sources load independently: if one fails, only its tabs say so.
+  function load() {
+    var btn = document.getElementById("refresh");
+    btn.disabled = true;
+    document.getElementById("asof").textContent = "Loading…";
+    if (!API) return fail("No apiUrl in config.js.");
+    Promise.all([settle(loadExport()), settle(loadPartsQuarter())]).then(function (r) {
+      TABS.para.error = TABS.dt.error = r[0];
+      TABS.parts.error = r[1];
+      btn.disabled = false;
+      setAsOf(!TABS[active].error);
+      renderTabs(); renderControls(); render();
+    });
+  }
+
+  function switchQuarter(p) {
+    PQ.period = p;
+    state.parts.from = ""; state.parts.to = "";
+    document.getElementById("asof").textContent = "Loading…";
+    settle(loadPartsQuarter()).then(function (err) {
+      TABS.parts.error = err;
+      setAsOf(!err);
+      renderTabs(); renderControls(); render();
+    });
   }
 
   function fail(msg) {
@@ -228,6 +381,84 @@ td.muted { color: var(--muted); }
     document.getElementById("wrap").innerHTML =
       '<div class="empty bad">Couldn’t load the logbook data: ' + esc(msg) +
       "<br>Check the connection, then press Refresh.</div>";
+  }
+
+  // ----- Damaged Parts Excel, built in the browser -----
+
+  // One sheet, same columns and blue header as the Worker's exports, newest first.
+  function buildPartsWorkbook(rows, sheetName) {
+    var wb = new ExcelJS.Workbook();
+    wb.creator = "Logbook UC";
+    wb.created = new Date();
+    var ws = wb.addWorksheet(sheetName, { views: [{ state: "frozen", ySplit: 1 }] });
+    ws.columns = PART_COLS.map(function (c) { return { header: c[1], key: c[0], width: c[2] }; });
+    rows.slice()
+      .sort(function (a, b) {
+        return a.occurred_date < b.occurred_date ? 1 : a.occurred_date > b.occurred_date ? -1 : b.id - a.id;
+      })
+      .forEach(function (r) {
+        var o = {};
+        PART_COLS.forEach(function (c) { o[c[0]] = r[c[0]] == null ? "" : r[c[0]]; });
+        ws.addRow(o);
+      });
+    var head = ws.getRow(1);
+    head.height = 22;
+    head.font = { name: "Calibri", size: 11, bold: true, color: { argb: "FFFFFFFF" } };
+    head.alignment = { horizontal: "left", vertical: "middle" };
+    head.eachCell(function (cell) {
+      cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: "FF003DA5" } };
+      cell.border = { bottom: { style: "thin", color: { argb: "FF002A73" } } };
+    });
+    return wb.xlsx.writeBuffer();
+  }
+
+  function saveFile(buf, name) {
+    var blob = new Blob([buf], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+  }
+
+  // Fetches fresh data (the page may have been open for hours), builds the
+  // file, saves it.
+  function runDownload(btn, getRows, sheetName, fileName) {
+    if (typeof ExcelJS === "undefined") {
+      alert("The Excel builder didn't load (cdnjs blocked?). Check the connection and reload the page.");
+      return;
+    }
+    var both = [document.getElementById("xlq"), document.getElementById("xly")];
+    both.forEach(function (b) { b.disabled = true; });
+    btn.textContent = "Building…";
+    getRows()
+      .then(function (rows) { return buildPartsWorkbook(rows, sheetName); })
+      .then(function (buf) { saveFile(buf, fileName); })
+      .catch(function (e) { alert("Excel failed: " + errText(e)); })
+      .then(function () {
+        both.forEach(function (b) { b.disabled = false; });
+        updatePartButtons();
+      });
+  }
+
+  function downloadPartsQuarter() {
+    var qi = qInfo(PQ.period.y, PQ.period.q);
+    runDownload(document.getElementById("xlq"), function () {
+      return fetchPartRows(qi.from, qi.to).then(function (j) { return j.rows || []; });
+    }, qi.label, "damaged-parts-" + qi.label.replace(" ", "-") + ".xlsx");
+  }
+
+  // One request per quarter, so no single request handles a whole year.
+  function downloadPartsYear() {
+    var y = PQ.period.y;
+    runDownload(document.getElementById("xly"), function () {
+      var qs = [1, 2, 3, 4].filter(function (q) { return !before(current, { y: y, q: q }); });
+      return Promise.all(qs.map(function (q) {
+        var qi = qInfo(y, q);
+        return fetchPartRows(qi.from, qi.to).then(function (j) { return j.rows || []; });
+      })).then(function (parts) { return [].concat.apply([], parts); });
+    }, String(y), "damaged-parts-" + y + ".xlsx");
   }
 
   // ----- Filtering -----
@@ -258,9 +489,22 @@ td.muted { color: var(--muted); }
       var b = document.createElement("button");
       b.className = id === active ? "active" : "";
       b.innerHTML = esc(TABS[id].label) + '<span class="n">' + TABS[id].rows.length.toLocaleString() + "</span>";
-      b.onclick = function () { active = id; renderTabs(); renderControls(); render(); };
+      b.onclick = function () {
+        active = id;
+        setAsOf(!TABS[id].error);
+        renderTabs(); renderControls(); render();
+      };
       nav.appendChild(b);
     });
+    // Damaged Parts has its own Excel buttons and quarter tabs; the old
+    // "Download Excel" (the /export file) covers the other two lists only.
+    var quarterly = !!TABS[active].quarterly;
+    document.getElementById("xlsx").hidden = quarterly;
+    document.getElementById("xlq").hidden = !quarterly;
+    document.getElementById("xly").hidden = !quarterly;
+    document.getElementById("qtabs").hidden = !quarterly;
+    document.body.classList.toggle("quarterly", quarterly);
+    if (quarterly) { renderQuarterTabs(); updatePartButtons(); }
   }
 
   function renderControls() {
@@ -286,9 +530,12 @@ td.muted { color: var(--muted); }
     var timer;
     qi.oninput = function () { clearTimeout(timer); timer = setTimeout(function () { st.q = qi.value.trim(); render(); }, 150); };
     q.appendChild(qi); box.appendChild(q);
+    // On Damaged Parts, From / To narrow the quarter on screen.
+    var range = t.quarterly ? qInfo(PQ.period.y, PQ.period.q) : null;
     [["from", "From"], ["to", "To"]].forEach(function (p) {
       var l = document.createElement("label"); l.textContent = p[1];
       var i = document.createElement("input"); i.type = "date"; i.value = st[p[0]]; i.id = p[0];
+      if (range) { i.min = range.from; i.max = range.to; }
       i.onchange = function () { st[p[0]] = i.value; render(); };
       l.appendChild(i); box.appendChild(l);
     });
@@ -330,6 +577,14 @@ td.muted { color: var(--muted); }
 
   function render() {
     var t = TABS[active], st = state[active];
+    var sum = document.getElementById("summary");
+    var wrap = document.getElementById("wrap");
+    if (t.error) {
+      sum.innerHTML = "";
+      wrap.innerHTML = '<div class="empty bad">Couldn’t load ' + esc(t.label) + ": " + esc(t.error) +
+        "<br>Check the connection, then press Refresh.</div>";
+      return;
+    }
     refreshDropdowns();
     var rows = t.rows.filter(function (r) { return passes(r, st, null); });
     var col = t.cols.filter(function (c) { return c.k === st.sortKey; })[0];
@@ -344,8 +599,15 @@ td.muted { color: var(--muted); }
       return d * st.sortDir;
     });
 
-    var sum = document.getElementById("summary");
-    var bits = ["<span><b>" + rows.length.toLocaleString() + "</b> of " + t.rows.length.toLocaleString() + " entries</span>"];
+    var bits = [];
+    if (t.quarterly) {
+      var qty = rows.reduce(function (a, r) { return a + (Number(r["Qty"]) || 0); }, 0);
+      bits.push("<span><b>" + esc(qInfo(PQ.period.y, PQ.period.q).label) + "</b></span>");
+      bits.push("<span><b>" + rows.length.toLocaleString() + "</b> of " + t.rows.length.toLocaleString() + " reports</span>");
+      bits.push("<span><b>" + qty.toLocaleString() + "</b> parts replaced</span>");
+    } else {
+      bits.push("<span><b>" + rows.length.toLocaleString() + "</b> of " + t.rows.length.toLocaleString() + " entries</span>");
+    }
     if (active === "dt") {
       var mins = rows.reduce(function (a, r) { return a + (Number(r["Duration (min)"]) || 0); }, 0);
       bits.push("<span><b>" + mins.toLocaleString() + "</b> min down (" + (mins / 60).toFixed(1) + " h)</span>");
@@ -353,8 +615,11 @@ td.muted { color: var(--muted); }
     bits.push("<span>Newest logged first · click a column header to sort</span>");
     sum.innerHTML = bits.join("");
 
-    var wrap = document.getElementById("wrap");
-    if (!rows.length) { wrap.innerHTML = '<div class="empty">No entries match these filters.</div>'; return; }
+    if (!rows.length) {
+      var none = t.quarterly && !t.rows.length ? "No reports this quarter yet." : "No entries match these filters.";
+      wrap.innerHTML = '<div class="empty">' + none + "</div>";
+      return;
+    }
     var h = "<table><thead><tr>";
     t.cols.forEach(function (c) {
       var arrow = c.k === st.sortKey ? '<span class="arrow">' + (st.sortDir < 0 ? "▼" : "▲") + "</span>" : "";
@@ -375,7 +640,7 @@ td.muted { color: var(--muted); }
       th.onclick = function () {
         var k = th.dataset.k;
         if (st.sortKey === k) st.sortDir = -st.sortDir;
-        else { st.sortKey = k; st.sortDir = (k === t.timeKey || k === "Recovery" || k === "Duration (min)" || k === "ID") ? -1 : 1; }
+        else { st.sortKey = k; st.sortDir = (k === t.timeKey || k === "Recovery" || k === "Duration (min)" || k === "Qty" || k === "ID") ? -1 : 1; }
         render();
       };
     });
@@ -383,6 +648,8 @@ td.muted { color: var(--muted); }
 
   document.getElementById("xlsx").href = API ? API + "/export" : "#";
   document.getElementById("refresh").onclick = load;
+  document.getElementById("xlq").onclick = downloadPartsQuarter;
+  document.getElementById("xly").onclick = downloadPartsYear;
   load();
 })();
 </script>

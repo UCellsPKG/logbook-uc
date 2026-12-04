@@ -90,6 +90,17 @@
         <span class="ko">부동내역 공유</span>
         <span class="en lang-en-only">Downtime Log</span>
       </button>
+      <button
+        type="button"
+        class="tab-button"
+        role="tab"
+        aria-selected="false"
+        aria-controls="tab-parts"
+        data-tab="parts"
+      >
+        <span class="ko">파손 부품</span>
+        <span class="en lang-en-only">Damaged Parts</span>
+      </button>
     </div>
 
     <!-- ===== Tab 1: Parameter Change ===== -->
@@ -317,6 +328,128 @@
             required
           ></textarea>
           <p class="error-text" data-error-for="countermeasure"></p>
+        </div>
+
+        <div class="form-actions">
+          <button type="submit" class="btn btn-primary">
+            <span class="ko">양식 생성하기</span><span class="sep"> / </span><span class="en">Generate</span>
+          </button>
+          <button type="button" class="btn btn-secondary" data-action="new-entry">
+            <span class="ko">새 입력</span><span class="sep"> / </span><span class="en">New Entry</span>
+          </button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ===== Tab 3: Damaged Parts (파손 부품 기록) ===== -->
+    <section id="tab-parts" class="tab-panel" role="tabpanel" hidden>
+      <form id="form-parts" class="entry-form" novalidate>
+        <div class="field">
+          <label for="dp-date">
+            1. <span class="ko">발생일자</span><span class="sep"> / </span><span class="en">Date</span>
+          </label>
+          <input type="date" id="dp-date" name="occurred_date" required />
+          <p class="error-text" data-error-for="occurred_date"></p>
+        </div>
+
+        <div class="field">
+          <label for="dp-section">
+            2-1. <span class="ko">공정</span><span class="sep"> / </span><span class="en">Section</span>
+          </label>
+          <select id="dp-section" name="section" required></select>
+          <p class="error-text" data-error-for="section"></p>
+        </div>
+
+        <div class="field" id="dp-ac-field" hidden>
+          <label for="dp-ac">
+            <span class="ko">양극/음극</span><span class="sep"> / </span><span class="en">Anode / Cathode</span>
+          </label>
+          <select id="dp-ac" name="anode_cathode" required></select>
+          <p class="error-text" data-error-for="anode_cathode"></p>
+        </div>
+
+        <div class="field">
+          <label for="dp-unit">2-2. Unit</label>
+          <select id="dp-unit" name="unit" required></select>
+          <p class="error-text" data-error-for="unit"></p>
+        </div>
+
+        <div class="field">
+          <label for="dp-assy">
+            2-3. <span class="ko">Assy'</span><span class="sep"> / </span><span class="en">Assembly</span>
+          </label>
+          <select id="dp-assy" name="assy" required></select>
+          <p class="error-text" data-error-for="assy"></p>
+        </div>
+
+        <div class="field">
+          <label for="dp-axis">
+            2-4. <span class="ko">축 (선택)</span><span class="sep"> / </span><span class="en">Axis (optional)</span>
+          </label>
+          <input type="text" id="dp-axis" name="axis" maxlength="50" autocapitalize="characters" />
+          <p class="field-hint">
+            <span class="ko">예: X, Z1 — 축이 없으면 비워두세요</span><span class="sep"> / </span><span class="en">e.g. X, Z1 — leave blank if none</span>
+          </p>
+        </div>
+
+        <div class="field">
+          <label for="dp-part-name">
+            3. <span class="ko">교체부품명</span><span class="sep"> / </span><span class="en">Replacement Part Name / Model No.</span>
+          </label>
+          <input type="text" id="dp-part-name" name="part_name" maxlength="200" required />
+          <p class="error-text" data-error-for="part_name"></p>
+        </div>
+
+        <div class="field">
+          <label for="dp-part-number">
+            4. <span class="ko">품번</span><span class="sep"> / </span><span class="en">Part Number</span>
+          </label>
+          <input type="text" id="dp-part-number" name="part_number" maxlength="100" autocapitalize="characters" required />
+          <p class="field-hint">
+            <span class="ko">모르면 "Unknown" 입력</span><span class="sep"> / </span><span class="en">Type "Unknown" if not known</span>
+          </p>
+          <p class="error-text" data-error-for="part_number"></p>
+        </div>
+
+        <div class="field">
+          <label for="dp-maker">
+            5. <span class="ko">메이커 (선택)</span><span class="sep"> / </span><span class="en">Manufacturer (optional)</span>
+          </label>
+          <input type="text" id="dp-maker" name="maker" maxlength="100" />
+        </div>
+
+        <div class="field">
+          <label for="dp-qty">
+            6. <span class="ko">수량</span><span class="sep"> / </span><span class="en">Quantity</span>
+          </label>
+          <input type="number" id="dp-qty" name="quantity" min="1" max="9999" step="1" inputmode="numeric" value="1" required />
+          <p class="error-text" data-error-for="quantity"></p>
+        </div>
+
+        <div class="field">
+          <label for="dp-affected">
+            7. <span class="ko">발생 호기</span><span class="sep"> / </span><span class="en">Affected Equipment</span>
+          </label>
+          <select id="dp-affected" name="affected_line" required></select>
+          <p class="error-text" data-error-for="affected_line"></p>
+        </div>
+
+        <div class="field">
+          <label for="dp-donor">
+            8. <span class="ko">탈거 호기 (선택)</span><span class="sep"> / </span><span class="en">Donor Equipment (optional)</span>
+          </label>
+          <select id="dp-donor" name="donor_line"></select>
+          <p class="field-hint">
+            <span class="ko">다른 호기에서 떼어 온 부품일 때만 선택</span><span class="sep"> / </span><span class="en">Only if the part was taken from another machine</span>
+          </p>
+          <p class="error-text" data-error-for="donor_line"></p>
+        </div>
+
+        <div class="field">
+          <label for="dp-remarks">
+            9. <span class="ko">비고 (선택)</span><span class="sep"> / </span><span class="en">Remarks (optional)</span>
+          </label>
+          <textarea id="dp-remarks" name="remarks" rows="3" maxlength="2000"></textarea>
         </div>
 
         <div class="form-actions">

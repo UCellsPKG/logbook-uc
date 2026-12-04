@@ -21,6 +21,23 @@
       en: "Select Section (2-1) first",
       bi: "Select Section (2-1) first / 공정을 먼저 선택하세요",
     },
+    quantityInvalid: {
+      ko: "1 이상의 정수를 입력하세요",
+      en: "Enter a whole number, 1 or more",
+      bi: "Enter a whole number, 1 or more / 1 이상의 정수",
+    },
+    // Damaged Parts tab: the blank 탈거 호기 option means "not taken from
+    // another machine".
+    donorNone: {
+      ko: "없음",
+      en: "None",
+      bi: "없음 / None",
+    },
+    donorSameAsAffected: {
+      ko: "발생 호기와 같습니다",
+      en: "Same as Affected Equipment (7)",
+      bi: "Same as Affected Equipment (7) / 발생 호기와 같습니다",
+    },
     durationLabel: {
       ko: "지속시간",
       en: "Duration",
@@ -89,6 +106,12 @@
     );
   }
 
+  // Returns "YYYY-MM-DD" in local time, for date inputs.
+  function todayLocalDateString() {
+    const d = new Date();
+    return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+  }
+
   // Converts a datetime-local value ("YYYY-MM-DDTHH:MM") to "YYYY-MM-DD HH:MM".
   function formatDateTime(value) {
     if (!value) return "";
@@ -106,12 +129,14 @@
 
   // ----- Dropdown population -----
 
-  function populateSelect(selectEl, options, placeholder) {
+  // `pickableBlank`: the blank first option can be chosen (an optional field
+  // where blank means "none"), instead of being a disabled placeholder.
+  function populateSelect(selectEl, options, placeholder, pickableBlank) {
     selectEl.innerHTML = "";
     const blank = document.createElement("option");
     blank.value = "";
     blank.textContent = placeholder || "— Select —";
-    blank.disabled = true;
+    blank.disabled = !pickableBlank;
     blank.selected = true;
     selectEl.appendChild(blank);
 
@@ -142,6 +167,17 @@
     populateSelect(document.getElementById("dt-assy"), d.assy);
     populateUnitFor("dt");
     updateAcVisibility("dt");
+
+    // Damaged Parts tab (PKG page only). 발생 호기 / 탈거 호기 use the line list.
+    if (document.getElementById("form-parts")) {
+      populateSelect(document.getElementById("dp-section"), d.section);
+      populateSelect(document.getElementById("dp-ac"), d.anodeCathode);
+      populateSelect(document.getElementById("dp-assy"), d.assy);
+      populateSelect(document.getElementById("dp-affected"), d.line);
+      populateSelect(document.getElementById("dp-donor"), d.line, t("donorNone"), true);
+      populateUnitFor("dp");
+      updateAcVisibility("dp");
+    }
   }
 
   // Cascading: read the chosen section from the {prefix}-section select and
@@ -201,6 +237,10 @@
       document.getElementById("dt-recovery").value = now;
       updateDuration();
     }
+    const dpDate = document.getElementById("dp-date");
+    if (dpDate && (!scope || scope === "parts")) {
+      dpDate.value = todayLocalDateString();
+    }
   }
 
   // ----- Tab switching -----
@@ -214,12 +254,12 @@
       btn.setAttribute("aria-selected", isActive ? "true" : "false");
     });
 
-    const paraPanel = document.getElementById("tab-para");
-    const dtPanel = document.getElementById("tab-downtime");
-    paraPanel.hidden = tabName !== "para";
-    dtPanel.hidden = tabName !== "downtime";
-    paraPanel.classList.toggle("active", tabName === "para");
-    dtPanel.classList.toggle("active", tabName === "downtime");
+    ["para", "downtime", "parts"].forEach(function (name) {
+      const panel = document.getElementById(`tab-${name}`);
+      if (!panel) return; // the LnS page has no Damaged Parts tab
+      panel.hidden = tabName !== name;
+      panel.classList.toggle("active", tabName === name);
+    });
 
     // Hide any prior result panel when switching tabs.
     hideResultPanel();
@@ -234,15 +274,18 @@
     if (errorEl) {
       errorEl.classList.remove("visible");
       errorEl.textContent = "";
+      delete errorEl.dataset.msg;
     }
   }
 
-  function showFieldError(form, name, message) {
+  // `msgKey` (a STRINGS key) lets a language switch re-render the message.
+  function showFieldError(form, name, message, msgKey) {
     const field = form.querySelector(`[name="${name}"]`);
     const errorEl = form.querySelector(`[data-error-for="${name}"]`);
     if (field) field.classList.add("invalid");
     if (errorEl) {
       errorEl.textContent = message;
+      if (msgKey) errorEl.dataset.msg = msgKey;
       errorEl.classList.add("visible");
     }
   }
@@ -266,6 +309,26 @@
     });
     if (firstInvalid) firstInvalid.focus();
     return allValid;
+  }
+
+  // Damaged Parts checks beyond "required": a whole-number quantity, and a
+  // 탈거 호기 that isn't the 발생 호기 itself.
+  function validateDamagedPart(form, focusFirst) {
+    let firstInvalid = null;
+    const qtyEl = form.querySelector('[name="quantity"]');
+    const qty = (qtyEl.value || "").trim();
+    if (qty && !/^[1-9]\d{0,3}$/.test(qty)) {
+      showFieldError(form, "quantity", t("quantityInvalid"), "quantityInvalid");
+      firstInvalid = firstInvalid || qtyEl;
+    }
+    const donorEl = form.querySelector('[name="donor_line"]');
+    const affectedEl = form.querySelector('[name="affected_line"]');
+    if (donorEl.value && donorEl.value === affectedEl.value) {
+      showFieldError(form, "donor_line", t("donorSameAsAffected"), "donorSameAsAffected");
+      firstInvalid = firstInvalid || donorEl;
+    }
+    if (firstInvalid && focusFirst) firstInvalid.focus();
+    return !firstInvalid;
   }
 
   // ----- Duration calculation (Downtime tab) -----
@@ -361,6 +424,24 @@
     return lines.join("\n");
   }
 
+  function buildDamagedPartText(data) {
+    const proc = CONFIG.processLabel || "PKG";
+    const lines = [
+      `[UC ${proc} Damaged Part]`,
+      "━━━━━━━━━━━━━━━━━━━",
+      `Date: ${data.occurred_date} | Line: ${data.affected_line}`,
+      `Section: ${data.section} > ${toEnglish(data.unit)} > ${data.assy}`,
+    ];
+    if (data.anode_cathode) lines.push(`A/C: ${data.anode_cathode}`);
+    if (data.axis) lines.push(`Axis: ${data.axis}`);
+    lines.push("", `Part: ${data.part_name}`, `P/N: ${data.part_number}`);
+    if (data.maker) lines.push(`Maker: ${data.maker}`);
+    lines.push(`Qty: ${data.quantity}`);
+    if (data.donor_line) lines.push(`Taken from: ${data.donor_line}`);
+    if (data.remarks) lines.push("", `Remarks: ${data.remarks}`);
+    return lines.join("\n");
+  }
+
   // ----- Payload assembly -----
 
   function readForm(form) {
@@ -447,6 +528,8 @@
       }
     }
 
+    if (formType === "damaged_part" && !validateDamagedPart(form, baseValid)) return;
+
     if (!baseValid) return;
 
     const data = readForm(form);
@@ -464,6 +547,9 @@
     if (formType === "para_change") {
       payload.site = CONFIG.site;
       kakaoText = buildParaChangeText(payload);
+    } else if (formType === "damaged_part") {
+      payload.quantity = Number(payload.quantity);
+      kakaoText = buildDamagedPartText(payload);
     } else {
       payload.duration_minutes = durationMinutes;
       kakaoText = buildDowntimeText(payload);
@@ -490,7 +576,7 @@
   // ----- Reset / new entry -----
 
   function resetActiveTab() {
-    const formId = activeTab === "para" ? "form-para" : "form-downtime";
+    const formId = { para: "form-para", downtime: "form-downtime", parts: "form-parts" }[activeTab];
     const form = document.getElementById(formId);
     form.reset();
     clearAllErrors(form);
@@ -550,18 +636,25 @@
     refreshVisibleErrorMessages();
     // Only re-render a still-locked Unit select; a populated one would lose
     // the user's pick.
-    ["para", "dt"].forEach(function (prefix) {
+    ["para", "dt", "dp"].forEach(function (prefix) {
       const sectionEl = document.getElementById(`${prefix}-section`);
       if (sectionEl && !sectionEl.value) populateUnitFor(prefix);
     });
+    const donorNone = document.querySelector('#dp-donor option[value=""]');
+    if (donorNone) donorNone.textContent = t("donorNone");
   }
 
   // If validation errors are currently visible, re-render their text in the
   // newly selected language.
   function refreshVisibleErrorMessages() {
     document.querySelectorAll(".error-text.visible").forEach(function (el) {
-      // Only refresh the generic "Required" helper; leave duration's specific
-      // recovery-before-occurrence message to updateDuration().
+      // A message that knows its STRINGS key re-renders from it.
+      if (el.dataset.msg) {
+        el.textContent = t(el.dataset.msg);
+        return;
+      }
+      // Otherwise refresh the generic "Required" helper; leave duration's
+      // specific recovery-before-occurrence message to updateDuration().
       if (el.dataset.errorFor && el.dataset.errorFor !== "recovery_time") {
         el.textContent = t("requiredField");
       }
@@ -622,6 +715,13 @@
         populateUnitFor("dt");
         updateAcVisibility("dt");
       });
+    const dpSection = document.getElementById("dp-section");
+    if (dpSection) {
+      dpSection.addEventListener("change", function () {
+        populateUnitFor("dp");
+        updateAcVisibility("dp");
+      });
+    }
 
     document.querySelectorAll(".lang-btn").forEach(function (btn) {
       btn.addEventListener("click", function () {
@@ -640,6 +740,13 @@
       .addEventListener("submit", function (e) {
         handleSubmit("downtime", this, e);
       });
+
+    const partsForm = document.getElementById("form-parts");
+    if (partsForm) {
+      partsForm.addEventListener("submit", function (e) {
+        handleSubmit("damaged_part", this, e);
+      });
+    }
 
     // Live-clear errors as the user types/changes a field.
     document.querySelectorAll(".entry-form [name]").forEach(function (el) {

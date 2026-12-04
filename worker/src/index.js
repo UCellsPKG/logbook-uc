@@ -6,6 +6,10 @@
  *   POST /                              submit form (JSON body, formType field routes to table)
  *   GET  /export?type=para_changes      XLSX download (opens directly in Excel)
  *   GET  /export?type=downtimes         XLSX download (opens directly in Excel)
+ *   GET  /rows?list=damaged_parts&from=YYYY-MM-DD&to=YYYY-MM-DD
+ *                                       one quarter (at most) of damaged-part
+ *                                       reports as JSON; viewer.html shows them
+ *                                       and builds their Excel file in the browser
  *
  * Bindings (configured in wrangler.toml):
  *   env.DB                  D1 database
@@ -42,6 +46,10 @@ export default {
 
     if (request.method === 'GET' && url.pathname === '/export') {
       return await handleExport(url, env);
+    }
+
+    if (request.method === 'GET' && url.pathname === '/rows') {
+      return await handleRows(url, env);
     }
 
     if (request.method === 'GET' && url.pathname === '/send-test-email') {
@@ -131,6 +139,22 @@ async function handleSubmit(request, env) {
         body.cause ?? null,
         body.countermeasure ?? null
       ).run();
+    } else if (formType === 'damaged_part') {
+      const { row, quantity, invalid } = readDamagedPart(body);
+      if (invalid.length) {
+        return jsonResponse({ ok: false, error: `Missing or invalid: ${invalid.join(', ')}` }, 400);
+      }
+      result = await env.DB.prepare(
+        `INSERT INTO damaged_parts
+         (client_timestamp, process, site, occurred_date, section, anode_cathode, unit, assy, axis,
+          part_name, part_number, maker, quantity, affected_line, donor_line, remarks)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
+        body.client_timestamp == null ? null : String(body.client_timestamp).slice(0, 40),
+        process, row.site, row.occurred_date, row.section, row.anode_cathode, row.unit, row.assy,
+        row.axis, row.part_name, row.part_number, row.maker, quantity, row.affected_line,
+        row.donor_line, row.remarks
+      ).run();
     } else {
       return jsonResponse({ ok: false, error: `Unknown formType: ${formType}` }, 400);
     }
@@ -151,13 +175,66 @@ async function handleSubmit(request, env) {
   }
 }
 
-async function postToTeams(webhookUrl, formType, body) {
-  const isPara = formType === 'para_change';
-  const title = isPara ? 'Parameter Change Logged' : 'Downtime Event Logged';
+// 파손 부품 기록 (damaged parts): every field the form sends, with its length
+// cap. `required` ones must be non-blank; the rest are stored as NULL when
+// missing.
+const DAMAGED_PART_FIELDS = [
+  { k: 'site',          max: 50 },
+  { k: 'occurred_date', max: 10,   required: true },
+  { k: 'section',       max: 100,  required: true },
+  { k: 'anode_cathode', max: 20 },
+  { k: 'unit',          max: 200,  required: true },
+  { k: 'assy',          max: 100,  required: true },
+  { k: 'axis',          max: 50 },
+  { k: 'part_name',     max: 200,  required: true },
+  { k: 'part_number',   max: 100,  required: true },
+  { k: 'maker',         max: 100 },
+  { k: 'affected_line', max: 20,   required: true },
+  { k: 'donor_line',    max: 20 },
+  { k: 'remarks',       max: 2000 },
+];
 
-  const fields = isPara
-    ? ['site', 'line', 'section', 'anode_cathode', 'unit', 'assy', 'change_time', 'changed_by', 'param', 'previous_value', 'new_value', 'reason']
-    : ['site', 'line', 'section', 'anode_cathode', 'unit', 'assy', 'type', 'occurrence_time', 'recovery_time', 'duration_minutes', 'technician', 'symptom', 'cause', 'countermeasure'];
+function readDamagedPart(body) {
+  const row = {};
+  const invalid = [];
+  for (const f of DAMAGED_PART_FIELDS) {
+    const raw = body[f.k];
+    const v = raw == null ? '' : String(raw).trim().slice(0, f.max);
+    if (f.required && !v) invalid.push(f.k);
+    row[f.k] = v || null;
+  }
+  const quantity = Number(body.quantity);
+  if (!Number.isInteger(quantity) || quantity < 1 || quantity > 9999) invalid.push('quantity');
+  if (row.occurred_date && !isDateString(row.occurred_date)) invalid.push('occurred_date');
+  // 탈거 호기 is the machine the part was taken from, so it can't be the
+  // machine it went into.
+  if (row.donor_line && row.donor_line === row.affected_line) invalid.push('donor_line');
+  return { row, quantity, invalid };
+}
+
+function isDateString(s) {
+  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s));
+}
+
+const TEAMS_CARDS = {
+  para_change: {
+    title: 'Parameter Change Logged', color: 'Accent',
+    fields: ['site', 'line', 'section', 'anode_cathode', 'unit', 'assy', 'change_time', 'changed_by', 'param', 'previous_value', 'new_value', 'reason'],
+  },
+  downtime: {
+    title: 'Downtime Event Logged', color: 'Attention',
+    fields: ['site', 'line', 'section', 'anode_cathode', 'unit', 'assy', 'type', 'occurrence_time', 'recovery_time', 'duration_minutes', 'technician', 'symptom', 'cause', 'countermeasure'],
+  },
+  damaged_part: {
+    title: 'Damaged Part Logged', color: 'Warning',
+    fields: ['site', 'occurred_date', 'section', 'anode_cathode', 'unit', 'assy', 'axis', 'part_name', 'part_number', 'maker', 'quantity', 'affected_line', 'donor_line', 'remarks'],
+  },
+};
+
+async function postToTeams(webhookUrl, formType, body) {
+  const cardCfg = TEAMS_CARDS[formType] || TEAMS_CARDS.downtime;
+  const title = cardCfg.title;
+  const fields = cardCfg.fields;
 
   const facts = [];
   for (const f of fields) {
@@ -175,7 +252,7 @@ async function postToTeams(webhookUrl, formType, body) {
         type: 'AdaptiveCard',
         version: '1.4',
         body: [
-          { type: 'TextBlock', text: title, weight: 'Bolder', size: 'Large', color: isPara ? 'Accent' : 'Attention' },
+          { type: 'TextBlock', text: title, weight: 'Bolder', size: 'Large', color: cardCfg.color },
           { type: 'FactSet', facts },
         ],
       },
@@ -232,6 +309,60 @@ async function handleExport(url, env) {
       'Content-Disposition': `attachment; filename="${filename}"`,
       ...CORS_HEADERS,
     },
+  });
+}
+
+// ───────────────────────── /rows (plain JSON, one quarter) ─────────────────────────
+//
+// Lists the viewer reads a quarter at a time. The Worker sends plain data and
+// never builds an Excel file for these: on the Workers free plan a request
+// gets 10 ms of CPU, and an xlsx build costs about 40 ms per 1,000 rows.
+// viewer.html builds the Excel file in the browser instead.
+const ROW_LISTS = {
+  damaged_parts: {
+    dateCol: 'occurred_date',
+    columns: ['id', 'server_timestamp', 'client_timestamp', 'process', 'site', 'occurred_date', 'section',
+      'anode_cathode', 'unit', 'assy', 'axis', 'part_name', 'part_number', 'maker', 'quantity',
+      'affected_line', 'donor_line', 'remarks'],
+  },
+};
+
+// One request covers at most a quarter, so its cost stays small however big
+// the table gets.
+const MAX_RANGE_DAYS = 92;
+
+async function handleRows(url, env) {
+  const list = url.searchParams.get('list');
+  const cfg = Object.prototype.hasOwnProperty.call(ROW_LISTS, list) ? ROW_LISTS[list] : null;
+  if (!cfg) return jsonResponse({ ok: false, error: 'Unknown list' }, 400);
+
+  const from = url.searchParams.get('from');
+  const to = url.searchParams.get('to');
+  if (!isDateString(from) || !isDateString(to) || to < from) {
+    return jsonResponse({ ok: false, error: 'from and to must be YYYY-MM-DD, from <= to' }, 400);
+  }
+  if ((Date.parse(to) - Date.parse(from)) / 86400000 > MAX_RANGE_DAYS) {
+    return jsonResponse({ ok: false, error: `At most ${MAX_RANGE_DAYS} days per request` }, 400);
+  }
+  // `< day after to` keeps the whole `to` day even if the column holds a time.
+  const toExclusive = new Date(Date.parse(to) + 86400000).toISOString().slice(0, 10);
+
+  const [rows, first] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT ${cfg.columns.join(', ')} FROM ${list}
+       WHERE ${cfg.dateCol} >= ? AND ${cfg.dateCol} < ? ORDER BY id DESC`
+    ).bind(from, toExclusive),
+    // earliest date in the table, so the viewer knows which quarter tabs to show
+    env.DB.prepare(`SELECT MIN(${cfg.dateCol}) AS first FROM ${list}`),
+  ]);
+
+  return new Response(JSON.stringify({
+    ok: true,
+    rows: rows.results || [],
+    first: (first.results && first.results[0] && first.results[0].first) || null,
+  }), {
+    status: 200,
+    headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS_HEADERS },
   });
 }
 

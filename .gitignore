@@ -19,3 +19,6 @@ npm-debug.log*
 .env
 .env.local
 .dev.vars
+
+# Wrangler local state (local D1 test database, build cache)
+.wrangler/
