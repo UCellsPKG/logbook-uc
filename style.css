@@ -144,6 +144,17 @@ body {
   opacity: 0.9;
 }
 
+/* Spelled-out process name above the title (the LnS page) — "LnS" alone
+   isn't obvious to everyone opening the Kakao link. */
+.process-label {
+  margin-bottom: 4px !important;
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  word-break: keep-all;
+  opacity: 0.95;
+}
+
 .site-label {
   margin-top: 8px !important;
   font-size: 12px;

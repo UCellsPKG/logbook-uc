@@ -15,6 +15,12 @@
       en: "Required",
       bi: "Required / 필수 입력",
     },
+    // Placeholder in the greyed-out Unit select, so it's clear why it's locked.
+    unitPickSectionFirst: {
+      ko: "공정을 먼저 선택하세요",
+      en: "Select Section (2-1) first",
+      bi: "Select Section (2-1) first / 공정을 먼저 선택하세요",
+    },
     durationLabel: {
       ko: "지속시간",
       en: "Duration",
@@ -140,14 +146,15 @@
 
   // Cascading: read the chosen section from the {prefix}-section select and
   // repopulate {prefix}-unit from CONFIG.dropdowns.sectionUnits[section].
-  // Until a section is picked the unit select is rendered disabled.
+  // Until a section is picked the unit select is rendered disabled, and its
+  // placeholder says so — a bare greyed-out "— Select —" read as broken.
   function populateUnitFor(prefix) {
     const sectionEl = document.getElementById(`${prefix}-section`);
     const unitEl = document.getElementById(`${prefix}-unit`);
     const section = sectionEl ? sectionEl.value : "";
     const map = (CONFIG.dropdowns && CONFIG.dropdowns.sectionUnits) || {};
     const units = map[section] || [];
-    populateSelect(unitEl, units);
+    populateSelect(unitEl, units, section ? null : t("unitPickSectionFirst"));
     unitEl.disabled = !section;
   }
 
@@ -541,6 +548,12 @@
     // Re-render any JS-generated text so it picks up the new language.
     updateDuration();
     refreshVisibleErrorMessages();
+    // Only re-render a still-locked Unit select; a populated one would lose
+    // the user's pick.
+    ["para", "dt"].forEach(function (prefix) {
+      const sectionEl = document.getElementById(`${prefix}-section`);
+      if (sectionEl && !sectionEl.value) populateUnitFor(prefix);
+    });
   }
 
   // If validation errors are currently visible, re-render their text in the
