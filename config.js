@@ -8,8 +8,8 @@ const CONFIG = {
   apiUrl: "https://logbook-uc.ucellspkg.workers.dev",
 
   processLabel: "PKG",
-  appTitle: "UC PKG 파라변경이력 부동내역 양식",
-  appSubtitle: "Ultium Cells PKG — Parameter Change & Downtime Log",
+  appTitle: "UC PKG 파라·부동·파손 기록",
+  appSubtitle: "Ultium Cells PKG — Para · Downtime · Damaged Parts",
   site: "UC1-Lordstown",
 
   dropdowns: {
