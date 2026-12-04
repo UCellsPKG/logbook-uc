@@ -6,10 +6,11 @@
  *   POST /                              submit form (JSON body, formType field routes to table)
  *   GET  /export?type=para_changes      XLSX download (opens directly in Excel)
  *   GET  /export?type=downtimes         XLSX download (opens directly in Excel)
- *   GET  /rows?list=damaged_parts&from=YYYY-MM-DD&to=YYYY-MM-DD
- *                                       one quarter (at most) of damaged-part
- *                                       reports as JSON; viewer.html shows them
- *                                       and builds their Excel file in the browser
+ *   GET  /rows?list=para_changes|downtimes|damaged_parts&from=YYYY-MM-DD&to=YYYY-MM-DD
+ *                                       one quarter (at most) of a list as JSON;
+ *                                       viewer.html shows it and builds its Excel
+ *                                       file in the browser. (/export above is
+ *                                       the old full rebuild, kept for bookmarks.)
  *
  * Bindings (configured in wrangler.toml):
  *   env.DB                  D1 database
@@ -319,6 +320,14 @@ async function handleExport(url, env) {
 // gets 10 ms of CPU, and an xlsx build costs about 40 ms per 1,000 rows.
 // viewer.html builds the Excel file in the browser instead.
 const ROW_LISTS = {
+  para_changes: {
+    dateCol: 'change_time',
+    columns: EXPORT_COLUMNS.para_changes.dbColumns,
+  },
+  downtimes: {
+    dateCol: 'occurrence_time',
+    columns: EXPORT_COLUMNS.downtimes.dbColumns,
+  },
   damaged_parts: {
     dateCol: 'occurred_date',
     columns: ['id', 'server_timestamp', 'client_timestamp', 'process', 'site', 'occurred_date', 'section',
@@ -352,14 +361,17 @@ async function handleRows(url, env) {
       `SELECT ${cfg.columns.join(', ')} FROM ${list}
        WHERE ${cfg.dateCol} >= ? AND ${cfg.dateCol} < ? ORDER BY id DESC`
     ).bind(from, toExclusive),
-    // earliest date in the table, so the viewer knows which quarter tabs to show
-    env.DB.prepare(`SELECT MIN(${cfg.dateCol}) AS first FROM ${list}`),
+    // earliest and latest dates in the table, so the viewer knows which
+    // quarter tabs to show (a mistyped future date still gets a tab)
+    env.DB.prepare(`SELECT MIN(${cfg.dateCol}) AS first, MAX(${cfg.dateCol}) AS last FROM ${list}`),
   ]);
+  const span = (first.results && first.results[0]) || {};
 
   return new Response(JSON.stringify({
     ok: true,
     rows: rows.results || [],
-    first: (first.results && first.results[0] && first.results[0].first) || null,
+    first: span.first || null,
+    last: span.last || null,
   }), {
     status: 200,
     headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', ...CORS_HEADERS },

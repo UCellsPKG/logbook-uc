@@ -22,7 +22,7 @@ After deploy, paste the worker URL into root `config.js` as `apiUrl`.
 - `POST /` — submit form (frontend uses this)
 - `GET /export?type=para_changes` — CSV download
 - `GET /export?type=downtimes` — CSV download
-- `GET /rows?list=damaged_parts&from=YYYY-MM-DD&to=YYYY-MM-DD` — damaged-part reports as JSON, at most one quarter (92 days) per request
+- `GET /rows?list=para_changes|downtimes|damaged_parts&from=YYYY-MM-DD&to=YYYY-MM-DD` — one list as JSON, at most one quarter (92 days) per request, plus the list's first/last date; what viewer.html reads
 
 ## Local Development
 

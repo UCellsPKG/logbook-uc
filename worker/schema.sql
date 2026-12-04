@@ -47,6 +47,8 @@ CREATE INDEX IF NOT EXISTS idx_dt_process ON downtimes(process);
 CREATE INDEX IF NOT EXISTS idx_dt_section ON downtimes(section);
 CREATE INDEX IF NOT EXISTS idx_dt_line ON downtimes(line);
 CREATE INDEX IF NOT EXISTS idx_dt_type ON downtimes(type);
+CREATE INDEX IF NOT EXISTS idx_para_change_time ON para_changes(change_time);  -- /rows reads by date
+CREATE INDEX IF NOT EXISTS idx_dt_occurrence_time ON downtimes(occurrence_time);  -- /rows reads by date
 
 -- 파손 부품 기록 (damaged parts, the PKG form's third tab)
 CREATE TABLE IF NOT EXISTS damaged_parts (
