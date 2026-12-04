@@ -105,6 +105,14 @@ td.muted { color: var(--muted); }
   .controls label.search { flex-basis: 100%; }
   header .links { margin-left: 0; }
 }
+/* Phones: the whole page scrolls. The desktop layout (fixed page height,
+   only the table scrolls) left the table a thin strip under the header and
+   filters, and swiping on those moved nothing. */
+@media (max-width: 700px) {
+  html, body { height: auto; }
+  body { display: block; }
+  .tablewrap { margin: 0 8px 16px; }
+}
 </style>
 </head>
 <body>
